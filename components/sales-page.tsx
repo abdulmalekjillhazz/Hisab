@@ -155,12 +155,17 @@ export function SalesPage() {
   async function openBrandedInvoice(saleId?: string) {
     const target = saleId || 'blank';
     setHandoffTarget(target);
+    toast.loading(
+      locale === 'bn' ? 'ইনভয়েস স্টুডিওতে সংযোগ হচ্ছে…' : 'Connecting to Invoice Studio…',
+      { id: 'pti-handoff' }
+    );
     try {
       const redirectUrl = await requestPromptToInvoiceHandoff(saleId);
       window.location.assign(redirectUrl);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : 'Could not open Branded / AI Invoice'
+        error instanceof Error ? error.message : 'Could not open Branded / AI Invoice',
+        { id: 'pti-handoff' }
       );
       setHandoffTarget(null);
     }

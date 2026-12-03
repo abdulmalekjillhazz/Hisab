@@ -60,9 +60,12 @@ export async function POST(req: Request) {
   const parsed = bodySchema.safeParse(rawBody);
   if (!parsed.success) return fail('Invalid request payload', 400);
   const saleId = parsed.data.saleId || '';
+  if (saleId && !mongoose.Types.ObjectId.isValid(saleId)) {
+    return fail('Invalid saleId', 400);
+  }
 
   await connectDB();
-  const [user, shop] = await Promise.all([
+  const [user, shop, sale] = await Promise.all([
     User.findById(me.userId).select('email name').lean() as Promise<{ email?: string; name?: string } | null>,
     Shop.findById(me.shopId)
       .select('name phone address currency invoiceFooter')
@@ -73,9 +76,23 @@ export async function POST(req: Request) {
       currency?: string;
       invoiceFooter?: string;
     } | null>,
+    saleId
+      ? (Sale.findOne({ _id: saleId, shop: me.shopId }).lean() as Promise<{
+          _id: unknown;
+          invoiceNumber?: string;
+          customer?: unknown;
+          customerSnapshot?: { name?: string; phone?: string; address?: string };
+          items?: Array<{ name: string; warranty?: string; qty: number; unitPrice: number }>;
+          discount?: number;
+          paidAmount?: number;
+          dueAmount?: number;
+          paymentMethod?: string;
+        } | null>)
+      : Promise.resolve(null),
   ]);
 
   if (!user?.email || !shop) return fail('User or shop not found', 404);
+  if (saleId && !sale) return fail('Sale not found', 404);
 
   let draft:
     | {
@@ -89,26 +106,11 @@ export async function POST(req: Request) {
       }
     | undefined;
 
-  if (saleId) {
-    if (!mongoose.Types.ObjectId.isValid(saleId)) {
-      return fail('Invalid saleId', 400);
-    }
-
-    const sale = (await Sale.findOne({ _id: saleId, shop: me.shopId }).lean()) as {
-      _id: unknown;
-      invoiceNumber?: string;
-      customer?: unknown;
-      customerSnapshot?: { name?: string; phone?: string; address?: string };
-      items?: Array<{ name: string; warranty?: string; qty: number; unitPrice: number }>;
-      discount?: number;
-      paidAmount?: number;
-      dueAmount?: number;
-      paymentMethod?: string;
-    } | null;
-
-    if (!sale) return fail('Sale not found', 404);
-
-    const customerDoc = sale.customer
+  if (sale) {
+    const needsCustomerLookup =
+      Boolean(sale.customer) &&
+      (!sale.customerSnapshot?.name || !sale.customerSnapshot?.phone || !sale.customerSnapshot?.address);
+    const customerDoc = needsCustomerLookup
       ? ((await Customer.findById(sale.customer).select('name phone address').lean()) as {
           name?: string;
           phone?: string;

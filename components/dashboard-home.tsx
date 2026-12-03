@@ -61,6 +61,10 @@ export function DashboardHome() {
 
   async function openBrandedInvoice() {
     setHandoffBusy(true);
+    toast.loading(
+      isBn ? 'ইনভয়েস স্টুডিওতে সংযোগ হচ্ছে…' : 'Connecting to Invoice Studio…',
+      { id: 'pti-handoff' }
+    );
     try {
       const redirectUrl = await requestPromptToInvoiceHandoff();
       window.location.assign(redirectUrl);
@@ -68,7 +72,8 @@ export function DashboardHome() {
       toast.error(
         handoffError instanceof Error
           ? handoffError.message
-          : 'Could not open Branded / AI Invoice'
+          : 'Could not open Branded / AI Invoice',
+        { id: 'pti-handoff' }
       );
       setHandoffBusy(false);
     }
