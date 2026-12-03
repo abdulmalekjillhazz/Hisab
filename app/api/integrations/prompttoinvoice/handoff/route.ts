@@ -122,8 +122,11 @@ export async function POST(req: Request) {
     };
   }
 
+  // Prefer runtime NEXTAUTH_URL before NEXT_PUBLIC_APP_URL (which Next.js inlines at build time).
   const rawOrigin =
-    process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || new URL(req.url).origin;
+    process.env.NEXTAUTH_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    new URL(req.url).origin;
   const appOrigin = rawOrigin.trim().replace(/\/+$/, '');
 
   const handoffPayload = {
