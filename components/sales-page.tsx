@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { useUIStore } from '@/store/use-ui-store';
 import { dict } from '@/lib/i18n';
 import { getCachedJson, invalidateApiCache } from '@/lib/client-api-cache';
+import { requestPromptToInvoiceHandoff } from '@/lib/prompttoinvoice-client';
 
 const schema = z.object({
   name: z.string().min(1),
@@ -40,7 +41,9 @@ export function SalesPage() {
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [handoffTarget, setHandoffTarget] = useState<string | null>(null);
   const latestLoad = useRef(0);
+  const handledReturnRef = useRef(false);
   const locale = useUIStore((s) => s.locale);
   const t = dict[locale];
 
@@ -119,6 +122,49 @@ export function SalesPage() {
     const timer = window.setTimeout(() => { void load(); }, q ? 250 : 0);
     return () => window.clearTimeout(timer);
   }, [q, page]);
+
+  useEffect(() => {
+    if (handledReturnRef.current) return;
+    const url = new URL(window.location.href);
+    const invoiceId = url.searchParams.get('invoiceId');
+    const invoiceNumber = url.searchParams.get('invoiceNumber');
+    const status = url.searchParams.get('status');
+    if (!invoiceId && !invoiceNumber && !status) return;
+
+    handledReturnRef.current = true;
+    const currentLocale = useUIStore.getState().locale;
+    const label = invoiceNumber || invoiceId || '';
+    const statusLabel = status ? ` (${status})` : '';
+    toast.success(
+      currentLocale === 'bn'
+        ? `ব্র্যান্ডেড ইনভয়েস${label ? ` ${label}` : ''} সিঙ্ক হয়েছে${statusLabel}`
+        : `Branded invoice${label ? ` ${label}` : ''} synced${statusLabel}`
+    );
+
+    url.searchParams.delete('invoiceId');
+    url.searchParams.delete('invoiceNumber');
+    url.searchParams.delete('status');
+    const cleanSearch = url.searchParams.toString();
+    const cleanUrl = `${url.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${url.hash}`;
+    window.history.replaceState(null, '', cleanUrl);
+
+    invalidateApiCache('/api/sales', '/api/reports');
+    void load();
+  }, []);
+
+  async function openBrandedInvoice(saleId?: string) {
+    const target = saleId || 'blank';
+    setHandoffTarget(target);
+    try {
+      const redirectUrl = await requestPromptToInvoiceHandoff(saleId);
+      window.location.assign(redirectUrl);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Could not open Branded / AI Invoice'
+      );
+      setHandoffTarget(null);
+    }
+  }
 
   async function submit(v: Form) {
     setBusy(true);
@@ -214,9 +260,26 @@ export function SalesPage() {
           <h2 className="font-heading text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{locale === 'bn' ? 'বিক্রি ও ইনভয়েস' : 'Sales & Invoices'}</h2>
           <p className="mt-1 text-xs text-slate-500 sm:text-sm">{locale === 'bn' ? 'লেনদেন, পেমেন্ট ও ইনভয়েস পরিচালনা করুন।' : 'Manage transactions, payments and customer invoices.'}</p>
         </div>
-        <button type="button" onClick={startNewSale} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white shadow-[0_4px_10px_rgba(79,70,229,.2)] transition hover:bg-indigo-700">
-          <span className="text-base leading-none">+</span>{locale === 'bn' ? 'নতুন বিক্রি' : 'New sale'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => openBrandedInvoice()}
+            disabled={handoffTarget === 'blank'}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-indigo-600 shadow-sm transition hover:bg-indigo-50 disabled:opacity-60"
+          >
+            <SparkleIcon />
+            {handoffTarget === 'blank'
+              ? locale === 'bn'
+                ? 'খুলছে…'
+                : 'Opening…'
+              : locale === 'bn'
+              ? 'ব্র্যান্ডেড / AI ইনভয়েস'
+              : 'Branded / AI Invoice'}
+          </button>
+          <button type="button" onClick={startNewSale} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white shadow-[0_4px_10px_rgba(79,70,229,.2)] transition hover:bg-indigo-700">
+            <span className="text-base leading-none">+</span>{locale === 'bn' ? 'নতুন বিক্রি' : 'New sale'}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
@@ -289,6 +352,12 @@ export function SalesPage() {
                   <div className="min-w-0">
                     <b className="block truncate text-xs text-ink">{s.invoiceNumber}</b>
                     <span className="mt-0.5 block truncate text-[11px] text-muted">{s.customerSnapshot?.name || 'Walk-in Customer'}</span>
+                    {(s.externalInvoiceNumber || s.externalInvoiceStatus) && (
+                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-600">
+                        ✦ {s.externalInvoiceNumber || 'Branded'}
+                        {s.externalInvoiceStatus ? ` · ${s.externalInvoiceStatus}` : ''}
+                      </span>
+                    )}
                   </div>
                   <strong className="shrink-0 text-sm text-blue">৳{Number(s.total).toLocaleString()}</strong>
                 </div>
@@ -296,7 +365,26 @@ export function SalesPage() {
                   <span className="text-muted">{s.items.length} item{ s.items.length !== 1 ? 's' : '' } · {new Date(s.date).toLocaleDateString()}</span>
                   {due > 0 ? <span className="badge bg-red-50 text-red">! ৳{Number(due).toLocaleString()}</span> : <span className="font-semibold text-green">✓ ৳{Number(paid).toLocaleString()}</span>}
                 </div>
-                <div className="mt-2 flex justify-end gap-2">
+                <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openBrandedInvoice(s._id)}
+                    disabled={handoffTarget === s._id}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[11px] border border-slate-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-600 transition hover:bg-indigo-100 disabled:opacity-60"
+                    title={locale === 'bn' ? 'ব্র্যান্ডেড / AI ইনভয়েস' : 'Branded / AI Invoice'}
+                    aria-label={locale === 'bn' ? 'ব্র্যান্ডেড / AI ইনভয়েস' : 'Branded / AI Invoice'}
+                  >
+                    <SparkleIcon />
+                    <span>
+                      {handoffTarget === s._id
+                        ? locale === 'bn'
+                          ? 'খুলছে…'
+                          : 'Opening…'
+                        : locale === 'bn'
+                        ? 'ব্র্যান্ডেড / AI ইনভয়েস'
+                        : 'Branded / AI Invoice'}
+                    </span>
+                  </button>
                   <a className="sales-action-icon sales-action-icon-invoice sales-action-icon-sm" href={`/api/invoices/${s._id}`} target="_blank" title="Open invoice" aria-label="Open invoice">🧾</a>
                   <button type="button" className="sales-action-icon sales-action-icon-return sales-action-icon-sm" onClick={() => returnSale(s)} title="Return sale" aria-label="Return sale">↩</button>
                 </div>
@@ -338,6 +426,12 @@ export function SalesPage() {
                     <td>
                       <b>{s.invoiceNumber}</b>
                       <small className="block text-muted">{s.paymentMethod}</small>
+                      {(s.externalInvoiceNumber || s.externalInvoiceStatus) && (
+                        <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-600">
+                          ✦ {s.externalInvoiceNumber || 'Branded'}
+                          {s.externalInvoiceStatus ? ` · ${s.externalInvoiceStatus}` : ''}
+                        </span>
+                      )}
                     </td>
                     <td>
                       <b>{s.customerSnapshot?.name}</b>
@@ -363,7 +457,26 @@ export function SalesPage() {
                         </span>
                       )}
                     </td>
-                    <td className="space-x-1 whitespace-nowrap">
+                    <td className="space-x-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openBrandedInvoice(s._id)}
+                        disabled={handoffTarget === s._id}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-[11px] border border-slate-200 bg-indigo-50 px-2.5 align-middle text-xs font-semibold text-indigo-600 transition hover:bg-indigo-100 disabled:opacity-60"
+                        title={locale === 'bn' ? 'ব্র্যান্ডেড / AI ইনভয়েস' : 'Branded / AI Invoice'}
+                        aria-label={locale === 'bn' ? 'ব্র্যান্ডেড / AI ইনভয়েস' : 'Branded / AI Invoice'}
+                      >
+                        <SparkleIcon />
+                        <span>
+                          {handoffTarget === s._id
+                            ? locale === 'bn'
+                              ? 'খুলছে…'
+                              : 'Opening…'
+                            : locale === 'bn'
+                            ? 'ব্র্যান্ডেড / AI ইনভয়েস'
+                            : 'Branded / AI Invoice'}
+                        </span>
+                      </button>
                       <a
                         className="sales-action-icon sales-action-icon-invoice sales-action-icon-sm"
                         href={`/api/invoices/${s._id}`}
@@ -639,6 +752,23 @@ export function SalesPage() {
 
 function money(value: number | undefined, currency?: string) {
   return `${currency === 'USD' ? '$' : '৳'}${Number(value || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+}
+
+function SparkleIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z" />
+    </svg>
+  );
 }
 
 function SalesMetric({ label, value, tone }: { label: string; value: string; tone: 'indigo' | 'emerald' | 'rose' | 'slate' }) {

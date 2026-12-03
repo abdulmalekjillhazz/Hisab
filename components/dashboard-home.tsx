@@ -3,9 +3,11 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { toast } from 'sonner';
 import { useUIStore } from '@/store/use-ui-store';
 import { dict } from '@/lib/i18n';
 import { getCachedJson } from '@/lib/client-api-cache';
+import { requestPromptToInvoiceHandoff } from '@/lib/prompttoinvoice-client';
 
 const localKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -34,6 +36,7 @@ function DashboardIcon({ name }: { name: 'sales' | 'profit' | 'due' | 'stock' | 
 export function DashboardHome() {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
+  const [handoffBusy, setHandoffBusy] = useState(false);
   const locale = useUIStore((state) => state.locale);
   const isDark = useUIStore((state) => state.theme === 'dark');
   const t = dict[locale];
@@ -55,6 +58,21 @@ export function DashboardHome() {
   const symbol = data?.currency === 'USD' ? '$' : '৳';
   const amount = (value: number | undefined) => `${symbol}${Number(value || 0).toLocaleString(isBn ? 'bn-BD' : 'en-US', { maximumFractionDigits: 0 })}`;
   const today = new Date().toLocaleDateString(isBn ? 'bn-BD' : 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+  async function openBrandedInvoice() {
+    setHandoffBusy(true);
+    try {
+      const redirectUrl = await requestPromptToInvoiceHandoff();
+      window.location.assign(redirectUrl);
+    } catch (handoffError) {
+      toast.error(
+        handoffError instanceof Error
+          ? handoffError.message
+          : 'Could not open Branded / AI Invoice'
+      );
+      setHandoffBusy(false);
+    }
+  }
 
   const cards = [
     { key: 'sales', label: t.todaySales, value: amount(stats.revenue), icon: 'sales' as const, color: 'text-indigo-600', tint: 'bg-indigo-50' },
@@ -82,8 +100,25 @@ export function DashboardHome() {
           </h2>
           <p className="mt-1 text-xs text-slate-500 sm:text-sm">{isBn ? 'আপনার দোকানের আজকের অবস্থা এক নজরে।' : 'Your shop performance, clearly in view.'}</p>
         </div>
-        <div className="flex items-center justify-between gap-3 sm:justify-end">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:justify-end">
           <span className="rounded-full bg-white px-3 py-1.5 text-xs font-medium text-slate-500 shadow-sm ring-1 ring-slate-200">{today}</span>
+          <button
+            type="button"
+            onClick={openBrandedInvoice}
+            disabled={handoffBusy}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-indigo-600 shadow-sm transition hover:bg-indigo-50 disabled:opacity-60"
+          >
+            <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z" />
+            </svg>
+            {handoffBusy
+              ? isBn
+                ? 'খুলছে…'
+                : 'Opening…'
+              : isBn
+              ? 'ব্র্যান্ডেড / AI ইনভয়েস'
+              : 'Branded / AI Invoice'}
+          </button>
           <Link href="/sales" className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white shadow-[0_4px_10px_rgba(79,70,229,.2)] transition hover:bg-indigo-700">
             <span className="text-base leading-none">+</span>{isBn ? 'নতুন বিক্রি' : 'New sale'}
           </Link>

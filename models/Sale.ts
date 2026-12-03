@@ -35,6 +35,10 @@ const S = new Schema(
     },
     date: { type: Date, default: Date.now, index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    externalInvoiceId: { type: String, trim: true },
+    externalInvoiceNumber: { type: String, trim: true },
+    externalInvoiceStatus: { type: String, trim: true },
+    externalInvoiceSyncedAt: { type: Date },
   },
   { timestamps: true }
 );
