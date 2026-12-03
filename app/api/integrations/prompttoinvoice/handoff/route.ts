@@ -13,6 +13,32 @@ const bodySchema = z.object({
   saleId: z.string().trim().optional(),
 });
 
+function resolveAppOrigin(req: Request): string {
+  const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const host = forwardedHost || req.headers.get('host')?.trim() || '';
+  const forwardedProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const reqUrl = new URL(req.url);
+  const proto = forwardedProto || reqUrl.protocol.replace(':', '') || 'https';
+  const requestOrigin = host ? `${proto}://${host}` : reqUrl.origin;
+
+  const isLocalHost = (urlStr: string) =>
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(urlStr.trim().replace(/\/+$/, ''));
+
+  const envOrigin = (
+    process.env.NEXTAUTH_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  if (envOrigin && (!isLocalHost(envOrigin) || isLocalHost(requestOrigin))) {
+    return envOrigin;
+  }
+
+  return requestOrigin.replace(/\/+$/, '');
+}
+
 export async function POST(req: Request) {
   const me = await identity();
   if (!me) return fail('Sign in required', 401);
@@ -122,12 +148,7 @@ export async function POST(req: Request) {
     };
   }
 
-  // Prefer runtime NEXTAUTH_URL before NEXT_PUBLIC_APP_URL (which Next.js inlines at build time).
-  const rawOrigin =
-    process.env.NEXTAUTH_URL ||
-    process.env.NEXT_PUBLIC_APP_URL ||
-    new URL(req.url).origin;
-  const appOrigin = rawOrigin.trim().replace(/\/+$/, '');
+  const appOrigin = resolveAppOrigin(req);
 
   const handoffPayload = {
     user: {
